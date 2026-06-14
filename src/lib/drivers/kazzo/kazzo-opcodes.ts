@@ -54,15 +54,20 @@ export const REQUEST = {
 } as const;
 
 /**
- * Request numbers that PROGRAM/ERASE a cartridge's flash or firmware.
- * nabu is a read-only dumper and never issues these; KazzoDevice refuses
- * them, mirroring the INL driver's flash-write guard.
+ * Requests nabu refuses outright: every opcode that programs or erases a
+ * cartridge's flash or the dumper's firmware, plus the two flash-probe opcodes
+ * that drive command cycles onto the cart bus (FLASH_DEVICE runs the JEDEC
+ * autoselect/ID sequence; FLASH_STATUS is its companion poll). A pure read-only
+ * dumper issues NONE of these, so KazzoDevice rejects them at the transport
+ * boundary before any transfer — mirroring the INL driver's flash-write guard.
  */
-export const FLASH_WRITE_REQUESTS: ReadonlySet<number> = new Set([
+export const REFUSED_REQUESTS: ReadonlySet<number> = new Set([
   REQUEST.CPU_WRITE_FLASH,
+  REQUEST.FLASH_STATUS,
   REQUEST.FLASH_CONFIG_SET,
   REQUEST.FLASH_PROGRAM,
   REQUEST.FLASH_ERASE,
+  REQUEST.FLASH_DEVICE,
   REQUEST.DISK_WRITE,
   REQUEST.FIRMWARE_PROGRAM,
   REQUEST.FIRMWARE_DOWNLOAD,

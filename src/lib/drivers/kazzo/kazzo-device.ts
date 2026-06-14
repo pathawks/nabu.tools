@@ -12,13 +12,18 @@
 
 import {
   KAZZO_DEVICE_FILTER,
-  FLASH_WRITE_REQUESTS,
+  REFUSED_REQUESTS,
   READ_PACKET_SIZE,
   REQUEST,
   INDEX,
   VERSION_STRING_SIZE,
   WRITE_XOR_MASK,
 } from "./kazzo-opcodes";
+
+/** CPU bus address ceiling (64 KiB) — reads must not run past it. */
+const CPU_ADDR_CEILING = 0x10000;
+/** PPU/CHR bus address ceiling (8 KiB). */
+const PPU_ADDR_CEILING = 0x2000;
 
 /** Progress callback fired at 256-byte page boundaries inside a read. */
 export type KazzoProgressCb = (bytesRead: number, totalBytes: number) => void;
@@ -115,13 +120,14 @@ export class KazzoDevice {
 
   /**
    * Hardware safety: nabu is a read-only dumper and must never program a
-   * cartridge's flash, firmware, or disk. Refuse every write/erase request
-   * the firmware exposes (see FLASH_WRITE_REQUESTS) before it goes out.
+   * cartridge's flash, firmware, or disk — nor drive flash command cycles onto
+   * the cart bus. Refuse every such request the firmware exposes (see
+   * REFUSED_REQUESTS) before it goes out.
    */
   private assertReadOnly(request: number): void {
-    if (FLASH_WRITE_REQUESTS.has(request)) {
+    if (REFUSED_REQUESTS.has(request)) {
       throw new Error(
-        `Refusing Kazzo flash/firmware-write request ${request}: nabu only ` +
+        `Refusing Kazzo flash/firmware request ${request}: nabu only ` +
           `reads cartridges and never programs them.`,
       );
     }
@@ -154,11 +160,20 @@ export class KazzoDevice {
       );
     }
 
-    if (!result.data) return new Uint8Array(0);
+    // A status-ok transfer can still carry fewer bytes than requested. Every
+    // caller wants exactly the length it asked for (pages, the version section,
+    // the 1-byte status/VRAM reads), so surface a short read as an error rather
+    // than fabricating empty/undefined data downstream.
+    const received = result.data?.byteLength ?? 0;
+    if (received < length) {
+      throw new Error(
+        `Kazzo control IN short read (request=${request}, addr=$${(value & 0xffff).toString(16)}, got ${received}, expected ${length})`,
+      );
+    }
     return new Uint8Array(
-      result.data.buffer,
-      result.data.byteOffset,
-      result.data.byteLength,
+      result.data!.buffer,
+      result.data!.byteOffset,
+      result.data!.byteLength,
     );
   }
 
@@ -210,9 +225,19 @@ export class KazzoDevice {
     request: number,
     address: number,
     length: number,
+    ceiling: number,
     onProgress?: KazzoProgressCb,
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
+    // Fail loud rather than wrap: the control-transfer wValue is 16-bit, so a
+    // region running past the bus's address ceiling would silently alias to
+    // low addresses and reassemble a wrong-but-plausible dump.
+    if (address < 0 || address + length > ceiling) {
+      throw new Error(
+        `Kazzo read out of range: $${address.toString(16)}+${length} exceeds $${ceiling.toString(16)}`,
+      );
+    }
+
     const result = new Uint8Array(length);
     let offset = 0;
     let addr = address;
@@ -220,12 +245,8 @@ export class KazzoDevice {
     while (offset < length) {
       signal?.throwIfAborted();
       const n = Math.min(length - offset, READ_PACKET_SIZE);
+      // controlIn throws on a short read, so each chunk is exactly `n` bytes.
       const chunk = await this.controlIn(request, addr, INDEX.IMPLIED, n);
-      if (chunk.length !== n) {
-        throw new Error(
-          `Kazzo short read (got ${chunk.length}, expected ${n} at $${addr.toString(16)})`,
-        );
-      }
       result.set(chunk, offset);
       offset += n;
       addr += n;
@@ -237,7 +258,11 @@ export class KazzoDevice {
 
   // ─── Domain methods ─────────────────────────────────────────────────────
 
-  /** Connectivity handshake. Returns `[value_lo, value_hi, index_lo, index_hi]`. */
+  /**
+   * The firmware's ECHO opcode: returns `[value_lo, value_hi, index_lo,
+   * index_hi]`. Unused — init's connectivity touch is fetchFirmwareVersion();
+   * kept to document the opcode surface.
+   */
   async echo(value: number, index: number): Promise<Uint8Array> {
     return this.controlIn(REQUEST.ECHO, value, index, 4);
   }
@@ -262,7 +287,14 @@ export class KazzoDevice {
     onProgress?: KazzoProgressCb,
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
-    return this.readChunked(REQUEST.CPU_READ, address, length, onProgress, signal);
+    return this.readChunked(
+      REQUEST.CPU_READ,
+      address,
+      length,
+      CPU_ADDR_CEILING,
+      onProgress,
+      signal,
+    );
   }
 
   /** Read CHR (PPU bus) starting at `address` for `length` bytes. */
@@ -272,7 +304,14 @@ export class KazzoDevice {
     onProgress?: KazzoProgressCb,
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
-    return this.readChunked(REQUEST.PPU_READ, address, length, onProgress, signal);
+    return this.readChunked(
+      REQUEST.PPU_READ,
+      address,
+      length,
+      PPU_ADDR_CEILING,
+      onProgress,
+      signal,
+    );
   }
 
   /**

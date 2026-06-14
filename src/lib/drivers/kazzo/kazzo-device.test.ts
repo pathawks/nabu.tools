@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { KazzoDevice } from "./kazzo-device";
 import {
   REQUEST,
+  REFUSED_REQUESTS,
   WRITE_XOR_MASK,
   VRAM_VERTICAL,
   VERSION_STRING_SIZE,
@@ -126,16 +127,20 @@ describe("KazzoDevice reads", () => {
     await expect(device.cpuRead(0x8000, 0x100)).rejects.toThrow(/short read/i);
   });
 
-  it("aborts between pages when the signal fires", async () => {
+  it("aborts between pages when the signal fires, stopping early", async () => {
     const controller = new AbortController();
     let pages = 0;
-    const { device } = makeDevice((c) => {
+    const { device, inCalls } = makeDevice((c) => {
       if (++pages === 2) controller.abort();
       return new Uint8Array(c.length);
     });
+    // 0x400 = four 256-byte pages; the abort lands while serving page 2.
     await expect(
       device.cpuRead(0x8000, 0x400, undefined, controller.signal),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/abort/i);
+    // It threw on the pre-page-3 abort check, so only two pages reached the
+    // wire — the read stopped early rather than finishing all four.
+    expect(inCalls).toHaveLength(2);
   });
 });
 
@@ -182,14 +187,11 @@ describe("KazzoDevice domain helpers", () => {
 });
 
 describe("KazzoDevice flash-write guard (read-only dumper)", () => {
-  it("refuses flash/firmware-write requests before any transfer", async () => {
+  // The guard is the project's most safety-critical invariant, so exercise it
+  // against the LIVE set — not a hand-copied subset that could drift behind it.
+  it("refuses every REFUSED_REQUESTS opcode before any transfer", async () => {
     const { device, outCalls, inCalls } = makeDevice();
-    for (const req of [
-      REQUEST.CPU_WRITE_FLASH,
-      REQUEST.FLASH_PROGRAM,
-      REQUEST.FLASH_ERASE,
-      REQUEST.FIRMWARE_PROGRAM,
-    ]) {
+    for (const req of REFUSED_REQUESTS) {
       await expect(
         device.controlOut(req, 0, 0, new Uint8Array([0])),
       ).rejects.toThrow(/never programs/i);
@@ -200,5 +202,25 @@ describe("KazzoDevice flash-write guard (read-only dumper)", () => {
     // Nothing reached the wire.
     expect(outCalls).toHaveLength(0);
     expect(inCalls).toHaveLength(0);
+  });
+
+  // Pin the exact membership so neither a dropped opcode (a write could then
+  // reach the device) nor an added read opcode (a legit read wrongly refused)
+  // slips in unnoticed — the set-driven test above can't catch either drift.
+  it("guards exactly the flash/firmware-program + flash-probe opcodes", () => {
+    const byValue = (a: number, b: number) => a - b;
+    expect([...REFUSED_REQUESTS].sort(byValue)).toEqual(
+      [
+        REQUEST.CPU_WRITE_FLASH,
+        REQUEST.FLASH_STATUS,
+        REQUEST.FLASH_CONFIG_SET,
+        REQUEST.FLASH_PROGRAM,
+        REQUEST.FLASH_ERASE,
+        REQUEST.FLASH_DEVICE,
+        REQUEST.DISK_WRITE,
+        REQUEST.FIRMWARE_PROGRAM,
+        REQUEST.FIRMWARE_DOWNLOAD,
+      ].sort(byValue),
+    );
   });
 });
