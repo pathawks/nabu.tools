@@ -97,10 +97,18 @@ export class KazzoDevice {
   }
 
   private handleDisconnect = (event: USBConnectionEvent) => {
-    if (event.device === this.device) {
-      this.device = null;
-      this.onDisconnect?.();
-    }
+    if (event.device !== this.device) return;
+    // Physical unplug. The hook's disconnect handler checks transport
+    // .connected (false once we null the device below) and so skips
+    // transport.disconnect(), meaning our disconnect() never runs — tear
+    // down the same state here: drop the global listener (the gone device
+    // can't be released/closed) and clear the firmware caches so they can't
+    // outlive the device.
+    navigator.usb!.removeEventListener("disconnect", this.handleDisconnect);
+    this.device = null;
+    this._firmwareVersion = null;
+    this._firmwareVersionBytes = null;
+    this.onDisconnect?.();
   };
 
   // ─── Raw control transfers ──────────────────────────────────────────────

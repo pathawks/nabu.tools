@@ -4,10 +4,11 @@ import { VERSION_STRING_SIZE } from "./kazzo-opcodes";
 
 /**
  * The firmware-era classifier behind the M2-idle gate. Fail-safe is the
- * invariant under test: only the two known-capable fingerprints — the
- * clipped build's erased version section (32 × 0xFF) and a NUL-terminated
- * pre-flip version string — may open the gate; every other shape, however
- * plausible, classifies as idle-low.
+ * invariant under test: only a self-identifying version string — a
+ * NUL-terminated pre-flip "kazzo16 0.1.0".."0.1.2", or the "0.1.3+m2" fork —
+ * opens the gate. Every other shape classifies as idle-low, including the
+ * clipped build's erased version section (32 × 0xFF): capable in practice,
+ * but a blank section is not an identity, so it gates with the rest.
  */
 
 /** A NUL-terminated, zero-padded 32-byte version section. */

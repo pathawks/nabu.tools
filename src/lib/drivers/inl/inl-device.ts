@@ -79,10 +79,14 @@ export class INLDevice {
   }
 
   private handleDisconnect = (event: USBConnectionEvent) => {
-    if (event.device === this.device) {
-      this.device = null;
-      this.onDisconnect?.();
-    }
+    if (event.device !== this.device) return;
+    // Physical unplug. The hook's disconnect handler checks transport
+    // .connected (false once we null the device below) and so skips
+    // transport.disconnect(), meaning our disconnect() never runs — drop the
+    // global listener here too (the gone device can't be released/closed).
+    navigator.usb!.removeEventListener("disconnect", this.handleDisconnect);
+    this.device = null;
+    this.onDisconnect?.();
   };
 
   // ─── Dictionary Methods ─────────────────────────────────────────────────
