@@ -64,9 +64,10 @@
  * parks M2 high latches these registers with occasional stochastic
  * dropouts — the consensus read below exists for exactly that. Dumpers
  * whose firmware idles M2 low (stock INL Retro builds) can read but never
- * keep a register write; the INL driver feature-detects the connected
- * firmware's M2 idle level and pre-flight-rejects this mapper on stock
- * builds — see M2_IDLE_GATED_MAPPERS in drivers/inl/unsupported-mappers
+ * keep a register write. Both nabu drivers pre-flight-reject this mapper on
+ * M2-low firmware — the INL driver by feature-detecting the connected
+ * firmware's M2 idle level, the Kazzo driver by fingerprinting the firmware
+ * version — see M2_IDLE_GATED_MAPPERS in each driver's unsupported-mappers
  * for the full account.
  *
  * References:

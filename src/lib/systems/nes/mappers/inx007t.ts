@@ -38,11 +38,11 @@
  *
  * Hardware-validated on the Kazzo driver (1 MiB cart byte-perfect vs the
  * reference, via the split write/read path — so the inner latch survives
- * inter-transaction idle on a bus whose M2 idles high). On the INL Retro
- * this board family needs M2 idling high; the driver feature-detects the
- * firmware's M2 idle level and pre-flight-rejects this id on stock
- * (M2-low) builds — see M2_IDLE_GATED_MAPPERS in
- * drivers/inl/unsupported-mappers.
+ * inter-transaction idle on a bus whose M2 idles high). This board family
+ * needs M2 idling high, so both drivers pre-flight-reject this id on M2-low
+ * firmware — the INL driver feature-detects the firmware's M2 idle level, the
+ * Kazzo driver fingerprints the firmware version — see M2_IDLE_GATED_MAPPERS
+ * in each driver's unsupported-mappers.
  *
  * References:
  *   - nesdev wiki: nesdev.org/wiki/NES_2.0_Mapper_470
