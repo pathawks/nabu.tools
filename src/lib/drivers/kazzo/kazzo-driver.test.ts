@@ -15,7 +15,14 @@ import { M2_IDLE_GATED_MAPPERS } from "./unsupported-mappers";
  */
 
 interface Call {
-  m: "phi2Init" | "cpuWrite" | "cpuRead" | "ppuRead" | "vram" | "firmware";
+  m:
+    | "phi2Init"
+    | "cpuWrite"
+    | "cpuWriteBytes"
+    | "cpuRead"
+    | "ppuRead"
+    | "vram"
+    | "firmware";
   addr?: number;
   value?: number;
   length?: number;
@@ -65,6 +72,9 @@ function fakeKazzo(opts: FakeOptions = {}) {
     },
     async cpuWrite(addr: number, value: number) {
       calls.push({ m: "cpuWrite", addr, value });
+    },
+    async cpuWriteBytes(addr: number, bytes: Uint8Array) {
+      calls.push({ m: "cpuWriteBytes", addr, length: bytes.length });
     },
     async cpuRead(
       addr: number,
@@ -144,7 +154,9 @@ describe("KazzoDriver M2-idle firmware gate", () => {
   const clipped = () => new Uint8Array(VERSION_STRING_SIZE).fill(0xff);
 
   it("enables the CPLD mappers on the m2-idle-high fork build and dumps mapper 268", async () => {
-    const { device } = fakeKazzo({ firmware: "kazzo16 0.1.3+m2 / Jun 10 2026" });
+    const { device, calls } = fakeKazzo({
+      firmware: "kazzo16 0.1.3+m2 / Jun 10 2026",
+    });
     const driver = makeDriver(device);
 
     await driver.initialize();
@@ -153,10 +165,20 @@ describe("KazzoDriver M2-idle firmware gate", () => {
     expect(driver.capabilities[0].unsupportedMappers).toEqual([]);
 
     // A formerly-gated mapper now dumps end to end (one 16 KiB outer bank).
+    calls.length = 0; // ignore the init traffic; assert on the dump only
     const data = await driver.readROM(
       romConfig({ mapper: 268, prgSizeBytes: 16384, chrSizeBytes: 0 }),
     );
     expect(data).toHaveLength(16384);
+    // Prove it actually drove the mapper, not a flat read: the Mindkids
+    // outer registers live at $5000, and the walk pokes them to select the
+    // bank before each read.
+    expect(calls.some((c) => c.m === "cpuWrite" && c.addr === 0x5000)).toBe(true);
+    // And the bank is read under consensus (≥2 reads of the same $8000
+    // window), not a single trusting read.
+    expect(
+      calls.filter((c) => c.m === "cpuRead" && c.addr === 0x8000).length,
+    ).toBeGreaterThanOrEqual(2);
   });
 
   it("gates the CPLD mappers on the clipped (all-0xFF) build — blank version is no identity", async () => {
@@ -408,6 +430,27 @@ describe("KazzoDriver.readROM — abort", () => {
     ).rejects.toThrow();
     expect(calls.some((c) => c.m === "cpuRead")).toBe(false);
   });
+
+  it("a mid-dump abort stops before the next region read", async () => {
+    const controller = new AbortController();
+    const { device, calls } = fakeKazzo({
+      // Abort the moment the PRG read is requested; the CHR read must not run.
+      cpuRead: (_addr, len) => {
+        controller.abort();
+        return new Uint8Array(len);
+      },
+    });
+    await expect(
+      makeDriver(device).readROM(
+        romConfig({ mapper: 0, prgSizeBytes: 32768, chrSizeBytes: 8192 }),
+        controller.signal,
+      ),
+    ).rejects.toThrow(/abort/i);
+    // The signal — threaded driver → KazzoNesBus → device — tripped after the
+    // PRG read so the CHR read never issued.
+    expect(calls.some((c) => c.m === "cpuRead")).toBe(true);
+    expect(calls.some((c) => c.m === "ppuRead")).toBe(false);
+  });
 });
 
 describe("KazzoDriver.readSave", () => {
@@ -425,6 +468,43 @@ describe("KazzoDriver.readSave", () => {
     // PHI2_INIT (setup) precedes the single $6000 SRAM read.
     expect(calls.map((c) => c.m)).toEqual(["phi2Init", "cpuRead"]);
     expect(calls.find((c) => c.m === "cpuRead")?.addr).toBe(0x6000);
+  });
+
+  it("takes the mapper's dumpSave path when it defines one (MMC3)", async () => {
+    const { device, calls } = fakeKazzo({
+      // Byte-diverse so MMC3's open-bus check passes on the first $6000 read
+      // and it returns without probing the MMC6 fallback windows.
+      cpuRead: (addr, len) =>
+        Uint8Array.from({ length: len }, (_, i) => (addr + i) & 0xff),
+    });
+    const data = await makeDriver(device).readSave(
+      romConfig({ mapper: 4, prgRamSizeBytes: 8192 }),
+    );
+
+    expect(data).toHaveLength(8192);
+    // dumpSave brackets the read with PRG-RAM-enable register writes — the
+    // bare default path issues none — and reads the $6000 window.
+    expect(calls.some((c) => c.m === "cpuWrite")).toBe(true);
+    expect(calls.some((c) => c.m === "cpuRead" && c.addr === 0x6000)).toBe(true);
+  });
+
+  it("runs enableSram before the read for a mapper that defines one (MMC1)", async () => {
+    const { device, calls } = fakeKazzo();
+    const data = await makeDriver(device).readSave(
+      romConfig({ mapper: 1, prgRamSizeBytes: 8192 }),
+    );
+
+    expect(data).toHaveLength(8192);
+    // enableSram pokes the MMC1 registers (a reset writeCpu + serial loads)
+    // before the $6000 read; the NROM default path pokes nothing.
+    const firstRead = calls.findIndex((c) => c.m === "cpuRead");
+    expect(firstRead).toBeGreaterThanOrEqual(0);
+    expect(
+      calls
+        .slice(0, firstRead)
+        .some((c) => c.m === "cpuWrite" || c.m === "cpuWriteBytes"),
+    ).toBe(true);
+    expect(calls[firstRead].addr).toBe(0x6000);
   });
 
   it("throws when the cart has no SRAM", async () => {
