@@ -138,6 +138,26 @@ describe("INLDriver teardown", () => {
     },
   );
 
+  it.each([268, 470])(
+    "pre-flight-rejects mapper %i in readSave too, before any cart traffic",
+    async (mapper) => {
+      // readSave must gate identically to readROM. Force prgRamSizeBytes > 0 so
+      // the M2-idle gate — not the "No SRAM to read" guard — is what rejects.
+      const fake = new FakeInlDevice(); // m2Level = 0 → stock firmware
+      const driver = makeDriver(fake);
+      await driver.initialize();
+      fake.calls = [];
+
+      await expect(
+        driver.readSave({
+          systemId: "nes",
+          params: { mapper, prgRamSizeBytes: 8192 },
+        }),
+      ).rejects.toThrow(/INL Retro/);
+      expect(fake.calls).toHaveLength(0);
+    },
+  );
+
   it("readSave (default path) ends with the engine reset and I/O reset", async () => {
     const fake = new FakeInlDevice();
     const driver = makeDriver(fake);

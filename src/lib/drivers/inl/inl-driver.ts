@@ -154,12 +154,13 @@ export class INLDriver implements DeviceDriver {
     return result?.cartInfo ?? null;
   }
 
-  async readROM(config: ReadConfig, signal?: AbortSignal): Promise<Uint8Array> {
-    const mapperId = (config.params.mapper as number) ?? 0;
-    const prgKB = ((config.params.prgSizeBytes as number) ?? 32768) / 1024;
-    const chrKB = ((config.params.chrSizeBytes as number) ?? 8192) / 1024;
-    const miscKB = ((config.params.miscSizeBytes as number) ?? 0) / 1024;
-
+  /**
+   * Resolve a mapper id to its catalog implementation, rejecting anything the
+   * connected firmware can't dump (the M2-idle gate + always-unsupported set,
+   * built per-session in initialize()). Pure pre-flight — no device I/O — so
+   * both readROM and readSave can call it before any bus setup.
+   */
+  private resolveMapper(mapperId: number) {
     const mapper = getNesMapper(mapperId);
     if (!mapper) throw new Error(`Unsupported mapper: ${mapperId}`);
     const unsupportedReason = this.unsupportedMappers.get(mapperId);
@@ -169,6 +170,16 @@ export class INLDriver implements DeviceDriver {
           `Retro firmware: ${unsupportedReason}. The cart itself is fine.`,
       );
     }
+    return mapper;
+  }
+
+  async readROM(config: ReadConfig, signal?: AbortSignal): Promise<Uint8Array> {
+    const mapperId = (config.params.mapper as number) ?? 0;
+    const prgKB = ((config.params.prgSizeBytes as number) ?? 32768) / 1024;
+    const chrKB = ((config.params.chrSizeBytes as number) ?? 8192) / 1024;
+    const miscKB = ((config.params.miscSizeBytes as number) ?? 0) / 1024;
+
+    const mapper = this.resolveMapper(mapperId);
 
     // Each mapper drives the cart through the bus; `bus.setup()` (issued
     // inside the mapper before each region) handles the reset/init. The
@@ -275,8 +286,7 @@ export class INLDriver implements DeviceDriver {
 
     if (sramKB <= 0) throw new Error("No SRAM to read");
 
-    const mapper = getNesMapper(mapperId);
-    if (!mapper) throw new Error(`Unsupported mapper: ${mapperId}`);
+    const mapper = this.resolveMapper(mapperId);
 
     const bus = new InlNesBus(this.inlDevice, signal);
     this.log(`Reading ${sramKB}KB SRAM...`);
