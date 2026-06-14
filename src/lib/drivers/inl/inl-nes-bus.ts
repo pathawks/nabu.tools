@@ -27,6 +27,7 @@ export class InlNesBus implements NesBus {
   }
 
   async writeCpu(addr: number, value: number): Promise<void> {
+    this.signal?.throwIfAborted();
     await this.device.nes(NES.NES_CPU_WR, addr, value);
   }
 
@@ -37,6 +38,7 @@ export class InlNesBus implements NesBus {
   // it takes for the shared `mmc1` mapper to clock the shift register
   // through firmware instead of per-bit writes.
   async writeSerialRegister(addr: number, value: number): Promise<void> {
+    this.signal?.throwIfAborted();
     await this.device.nes(NES.NES_MMC1_WR, addr, value);
   }
 

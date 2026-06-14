@@ -36,9 +36,13 @@
  * latch happens to hold; drivers for this board family should supply
  * the fused capability.
  *
- * NOT yet hardware-validated on any nabu driver. The INL Retro is
- * excluded outright — this board family refuses its synthesized writes;
- * see UNSUPPORTED_MAPPERS in drivers/inl/unsupported-mappers.
+ * Hardware-validated on the Kazzo driver (1 MiB cart byte-perfect vs the
+ * reference, via the split write/read path — so the inner latch survives
+ * inter-transaction idle on a bus whose M2 idles high). This board family
+ * needs M2 idling high, so both drivers pre-flight-reject this id on M2-low
+ * firmware — the INL driver feature-detects the firmware's M2 idle level, the
+ * Kazzo driver fingerprints the firmware version — see M2_IDLE_GATED_MAPPERS
+ * in each driver's unsupported-mappers.
  *
  * References:
  *   - nesdev wiki: nesdev.org/wiki/NES_2.0_Mapper_470

@@ -6,6 +6,47 @@ import type { DeviceDriver, DeviceInfo, Transport } from "@/lib/types";
 
 // ─── Device probing ──────────────────────────────────────────────────────
 
+/**
+ * Whether a WebUSB device belongs to `dev`, resolving entries that share a
+ * VID/PID. A def with `usbProduct` matches only when the device's iProduct
+ * string contains it; a def without one is the catch-all for its VID/PID,
+ * matched only when no sibling's `usbProduct` claims this device. The Kazzo
+ * and INL Retro both enumerate as 16c0:05dc — the Kazzo reports iProduct
+ * "kazzo", so without this both drivers would claim either device and the
+ * INL driver would run against kazzo firmware (Device error 0xff).
+ */
+export function webusbMatches(
+  d: USBDevice,
+  dev: DeviceDef,
+  defs: DeviceDef[],
+): boolean {
+  if (d.vendorId !== dev.vendorId || d.productId !== dev.productId) return false;
+  return matchesUsbProduct(d.productName ?? "", dev, defs);
+}
+
+/**
+ * The iProduct-substring half of {@link webusbMatches}, split out so the
+ * post-selection check can reuse it once only the product string is known. A
+ * def with `usbProduct` claims the device when its product string contains the
+ * substring; a def without one is the catch-all, matched only when no sibling's
+ * `usbProduct` claims it.
+ */
+function matchesUsbProduct(
+  productName: string,
+  dev: DeviceDef,
+  defs: DeviceDef[],
+): boolean {
+  if (dev.usbProduct) return productName.includes(dev.usbProduct);
+  return !defs.some(
+    (o) =>
+      o !== dev &&
+      o.vendorId === dev.vendorId &&
+      o.productId === dev.productId &&
+      o.usbProduct &&
+      productName.includes(o.usbProduct),
+  );
+}
+
 /** Check all browser device APIs for previously-authorized, currently-connected devices. */
 async function probeAvailableDevices(): Promise<Set<string>> {
   const available = new Set<string>();
@@ -30,13 +71,10 @@ async function probeAvailableDevices(): Promise<Set<string>> {
 
   try {
     const devices = (await navigator.usb?.getDevices()) ?? [];
+    const defs = entries.map(([, d]) => d);
     for (const d of devices) {
       for (const [id, dev] of entries) {
-        if (
-          dev.transport === "webusb" &&
-          d.vendorId === dev.vendorId &&
-          d.productId === dev.productId
-        )
+        if (dev.transport === "webusb" && webusbMatches(d, dev, defs))
           available.add(id);
       }
     }
@@ -82,11 +120,8 @@ async function findAuthorized(
     }
     case "webusb": {
       const devices = (await navigator.usb?.getDevices()) ?? [];
-      return (
-        devices.find(
-          (d) => d.vendorId === dev.vendorId && d.productId === dev.productId,
-        ) ?? null
-      );
+      const defs = Object.values(DEVICES);
+      return devices.find((d) => webusbMatches(d, dev, defs)) ?? null;
     }
     case "webhid": {
       const devices = (await navigator.hid?.getDevices()) ?? [];
@@ -220,7 +255,13 @@ export function useConnection({
     // device-initiated disconnect callback would otherwise see the stale
     // driver === null from the closure and skip dispose().
     const drv = driverRef.current;
-    if (drv?.transport?.connected) {
+    // A device-initiated disconnect can fire mid-initialize, before any driver
+    // is published. There's nothing to tear down or clear then — bail before
+    // emitting a spurious "Disconnected" and clearing caller state for a
+    // connection that never committed. (The Disconnect button only fires with a
+    // published driver, so it's unaffected.)
+    if (!drv) return;
+    if (drv.transport?.connected) {
       try {
         await drv.transport.disconnect();
       } catch (e) {
@@ -311,6 +352,22 @@ export function useConnection({
           return false;
         }
 
+        // The interactive chooser can only filter by VID/PID, so on a shared
+        // VID/PID (Kazzo and INL both enumerate as 16c0:05dc) the user can pick
+        // the sibling unit. Verify the opened device's product string matches
+        // this def before initializing, so a mis-pick fails fast with a clear
+        // message instead of an opaque firmware error on the first opcode.
+        if (
+          dev.transport === "webusb" &&
+          !matchesUsbProduct(identity.name ?? "", dev, Object.values(DEVICES))
+        ) {
+          await transport.disconnect().catch(() => {});
+          throw new Error(
+            `Selected USB device "${identity.name}" is not a ${dev.name}. ` +
+              `Pick the ${dev.name} from the device chooser.`,
+          );
+        }
+
         log(`Opened ${transportLabel}: ${identity.name}`);
 
         transport.on("onDisconnect", () => {
@@ -324,9 +381,10 @@ export function useConnection({
         log(entry.preInitLog ?? "Initializing device...");
         const info = await drv.initialize();
 
-        // Final race check — another path may have published its driver
-        // while we were awaiting initialize().
-        if (driverRef.current) {
+        // Final race check — another path may have published its driver, or
+        // the device may have been unplugged, while we were awaiting
+        // initialize(). Don't publish a driver wrapping a closed transport.
+        if (driverRef.current || !transport.connected) {
           await transport.disconnect().catch(() => {});
           return false;
         }

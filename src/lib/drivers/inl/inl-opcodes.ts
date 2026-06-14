@@ -25,6 +25,9 @@ export const PINPORT = {
   CTL_RD: 6, // RL=4 — read a control pin
   ADDR_SET: 17, // set address bus value
   // Control pin operand IDs for CTL_RD
+  // M2/phi2 CPU clock (PC0) — its post-NES_INIT idle level feature-detects
+  // stock vs M2-idle-high firmware (see ./unsupported-mappers).
+  M2: 0,
   CIA10: 11, // CIRAM A10 (nametable mirroring)
   CICE: 6, // CIRAM /CE
 } as const;
@@ -53,11 +56,16 @@ export const NES = {
   NES_DUALPORT_WR: 0x05,
   // Flash-program a byte on an MMC3 board: three JEDEC unlock writes
   // ($D555/$AAAA/$D555), then the (operand, misc) write, then $8000<-2 and
-  // a stability poll-read, all inside one USB transaction. This is one of
-  // the firmware's flash-PROGRAM opcodes — nabu is a read-only dumper and
-  // never programs a cart, so `INLDevice.nes` hard-rejects the whole family
-  // (see NES_FLASH_WRITE_OPCODES below). Kept declared because it documents
-  // the device surface and is the one a one-off experiment once misused.
+  // a stability poll-read — ALL inside one USB transaction, each a full
+  // nes_cpu_wr M2 cycle microseconds apart. This is one of the firmware's
+  // flash-PROGRAM opcodes — nabu is a read-only dumper and never programs a
+  // cart, so `INLDevice.nes` hard-rejects the whole family (see
+  // NES_FLASH_WRITE_OPCODES below). Kept declared because it documents the
+  // device surface and is the one a one-off experiment once misused: the tail
+  // poll re-reads the WRITTEN address until two consecutive reads agree, so a
+  // target whose reads flicker (e.g. $5xxx on the mapper-268 board) spins the
+  // firmware until a physical replug — which is also why it is NOT used as an
+  // M2-burst write primitive (see M2_IDLE_GATED_MAPPERS in ./unsupported-mappers).
   MMC3_PRG_FLASH_WR: 0x07,
   SET_CUR_BANK: 0x20,
   SET_BANK_TABLE: 0x21,
