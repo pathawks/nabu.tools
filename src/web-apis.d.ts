@@ -192,14 +192,34 @@ interface NDEFReader {
   ): void;
 }
 
-interface FileSystemFileHandle {
-  createWritable(): Promise<FileSystemWritableFileStream>;
-  getFile(): Promise<File>;
+// The File System Access handle types (FileSystemHandle / *FileHandle /
+// *DirectoryHandle / *WritableFileStream) ship in lib.dom, so we don't redeclare
+// them. We augment only the bits TS doesn't yet provide: the directory picker,
+// and the non-standard permission query/request methods used to confirm
+// read-write access before relying on writes.
+interface FileSystemHandle {
+  queryPermission?(descriptor?: {
+    mode?: "read" | "readwrite";
+  }): Promise<PermissionState>;
+  requestPermission?(descriptor?: {
+    mode?: "read" | "readwrite";
+  }): Promise<PermissionState>;
 }
 
-interface FileSystemWritableFileStream extends WritableStream {
+// lib.dom types write()'s chunk as ArrayBufferView<ArrayBuffer>, which a plain
+// Uint8Array<ArrayBufferLike> doesn't satisfy. Widen it (as an extra overload)
+// to the runtime-accepted shapes so callers can pass a Uint8Array directly
+// without a per-call cast. `ArrayBufferView` here defaults to ArrayBufferLike.
+interface FileSystemWritableFileStream {
   write(data: ArrayBuffer | ArrayBufferView | Blob | string): Promise<void>;
-  close(): Promise<void>;
+}
+
+interface Window {
+  showDirectoryPicker(options?: {
+    id?: string;
+    mode?: "read" | "readwrite";
+    startIn?: string | FileSystemHandle;
+  }): Promise<FileSystemDirectoryHandle>;
 }
 
 // ─── WebHID API ──────────────────────────────────────────────────────────────

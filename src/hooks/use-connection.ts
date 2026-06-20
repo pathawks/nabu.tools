@@ -105,6 +105,7 @@ const TRANSPORT_LABEL: Record<string, string> = {
   serial: "serial port",
   webhid: "HID device",
   webusb: "USB device",
+  directory: "folder",
 };
 
 /** localStorage key for the last successfully-connected device id. */
@@ -390,6 +391,7 @@ export function useConnection({
         serial: !!navigator.serial,
         webusb: !!navigator.usb,
         webhid: !!navigator.hid,
+        directory: "showDirectoryPicker" in window,
       };
       if (!apiAvailable[dev.transport]) {
         setConnectError(
@@ -403,6 +405,7 @@ export function useConnection({
       } catch (e) {
         const msg = (e as Error).message;
         if (
+          (e as Error).name === "AbortError" ||
           msg.includes("No port selected") ||
           msg.includes("No device selected")
         ) {

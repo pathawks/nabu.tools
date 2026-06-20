@@ -1,9 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { parseGBAHeader } from "./gba-header";
+import {
+  gbaHeaderChecksum,
+  isGBARom,
+  parseGBAHeader,
+  regionFromGameCode,
+} from "./gba-header";
 
 /** Build a 0xC0-byte GBA header with a valid checksum, plus any overrides. */
 function buildGBAHeader(
-  overrides: { title?: string; gameCode?: string; makerCode?: string } = {},
+  overrides: { title?: string; gameCode?: string } = {},
 ): Uint8Array {
   const buf = new Uint8Array(0xc0);
   const write = (offset: number, s: string, max: number) => {
@@ -13,10 +18,8 @@ function buildGBAHeader(
   };
   write(0xa0, overrides.title ?? "TESTGAME", 12);
   write(0xac, overrides.gameCode ?? "TEST", 4);
-  write(0xb0, overrides.makerCode ?? "ZZ", 2);
-  let checksum = 0;
-  for (let i = 0xa0; i <= 0xbc; i++) checksum = (checksum + buf[i]) & 0xff;
-  buf[0xbd] = (-(checksum + 0x19)) & 0xff;
+  buf[0xb2] = 0x96; // fixed value
+  buf[0xbd] = gbaHeaderChecksum(buf); // recompute over the populated bytes
   return buf;
 }
 
@@ -35,12 +38,52 @@ describe("parseGBAHeader", () => {
     expect(parseGBAHeader(buf)!.headerChecksumValid).toBe(false);
   });
 
-  it("decodes title, game code, and maker code", () => {
+  it("decodes title and game code", () => {
     const header = parseGBAHeader(
-      buildGBAHeader({ title: "TESTROM", gameCode: "ZZZZ", makerCode: "00" }),
+      buildGBAHeader({ title: "TESTROM", gameCode: "ZZZZ" }),
     )!;
     expect(header.title).toBe("TESTROM");
     expect(header.gameCode).toBe("ZZZZ");
-    expect(header.makerCode).toBe("00");
+  });
+
+  it("resolves the region from the 4th game-code character", () => {
+    expect(parseGBAHeader(buildGBAHeader({ gameCode: "AAAE" }))!.region).toBe(
+      "North America",
+    );
+    expect(parseGBAHeader(buildGBAHeader({ gameCode: "AAAJ" }))!.region).toBe(
+      "Japan",
+    );
+    expect(parseGBAHeader(buildGBAHeader({ gameCode: "AAAP" }))!.region).toBe(
+      "Europe",
+    );
+  });
+
+  it("reports Unknown region for an unmapped destination letter", () => {
+    expect(parseGBAHeader(buildGBAHeader({ gameCode: "AAAZ" }))!.region).toBe(
+      "Unknown",
+    );
+  });
+});
+
+describe("isGBARom", () => {
+  it("accepts a well-formed header", () => {
+    expect(isGBARom(buildGBAHeader())).toBe(true);
+  });
+
+  it("rejects noise without the 0x96 fixed byte", () => {
+    expect(isGBARom(new Uint8Array(0xc0).fill(0xa5))).toBe(false);
+  });
+
+  it("rejects a header whose stored checksum is wrong", () => {
+    const buf = buildGBAHeader();
+    buf[0xbd] ^= 0xff; // corrupt only the stored checksum byte
+    expect(isGBARom(buf)).toBe(false);
+  });
+});
+
+describe("regionFromGameCode", () => {
+  it("falls back to Unknown for short/blank game codes", () => {
+    expect(regionFromGameCode("")).toBe("Unknown");
+    expect(regionFromGameCode("ABC")).toBe("Unknown");
   });
 });

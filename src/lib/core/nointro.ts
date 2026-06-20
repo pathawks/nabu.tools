@@ -161,6 +161,7 @@ export class NoIntroVerificationDB implements VerificationDB {
   private toVerificationEntry(entry: NoIntroEntry): VerificationEntry {
     return {
       name: entry.gameName,
+      romName: entry.romName || undefined,
       status: entry.status === "verified" ? "verified" : "unknown",
       header: entry.header,
       sha1: entry.sha1,
@@ -185,6 +186,12 @@ export const NOINTRO_SYSTEM_NAMES: Readonly<Record<string, readonly string[]>> =
     gba: ["Nintendo - Game Boy Advance", "Game Boy Advance"],
     nes: ["Nintendo - Nintendo Entertainment System", "NES"],
     snes: ["Nintendo - Super Nintendo Entertainment System", "SNES"],
+    genesis: ["Sega - Mega Drive - Genesis", "Genesis"],
+    n64: ["Nintendo - Nintendo 64", "Nintendo 64"],
+    sms: ["Sega - Master System - Mark III", "Master System"],
+    gg: ["Sega - Game Gear", "Game Gear"],
+    vboy: ["Nintendo - Virtual Boy", "Virtual Boy"],
+    atari2600: ["Atari - 2600", "Atari 2600"],
     nds_save: ["Nintendo - Nintendo DS", "DS"],
   };
 
@@ -205,6 +212,34 @@ export function matchesSystemName(
   candidate: string,
 ): boolean {
   return datName === candidate || datName.startsWith(candidate + " (");
+}
+
+/**
+ * A virtual DB that searches several loaded DATs at once: a dump matches if
+ * it's a known entry in ANY of them. Used by the Retrode flow, where the
+ * device's system guess is unreliable — so we ask "is this any known dump?"
+ * rather than gating on one system's DAT. Lookups are by hash (+ size), so
+ * cross-system false positives don't occur (different games never share a
+ * CRC32/SHA-1). Returns null when there are no DBs to search. The first DB to
+ * hit wins; `lookupBySerial` is intentionally omitted (the Retrode matches by
+ * content hash, not serial).
+ */
+export function combineVerificationDbs(
+  dbs: VerificationDB[],
+): VerificationDB | null {
+  if (dbs.length === 0) return null;
+  return {
+    systemId: "multi",
+    source: `${dbs.length} loaded DAT${dbs.length === 1 ? "" : "s"}`,
+    entryCount: dbs.reduce((sum, db) => sum + db.entryCount, 0),
+    lookup(hashes: VerificationHashes): VerificationEntry | null {
+      for (const db of dbs) {
+        const entry = db.lookup(hashes);
+        if (entry) return entry;
+      }
+      return null;
+    },
+  };
 }
 
 // ─── IndexedDB persistence ──────────────────────────────────────────────

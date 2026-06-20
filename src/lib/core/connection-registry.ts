@@ -20,6 +20,8 @@ import { SMS4Driver } from "@/lib/drivers/sms4/sms4-driver";
 import { DEVICE_FILTERS as SMS4_FILTERS } from "@/lib/drivers/sms4/sms4-commands";
 import { InlTransport } from "@/lib/drivers/inl/inl-transport";
 import { INLDriver } from "@/lib/drivers/inl/inl-driver";
+import { DirectoryTransport } from "@/lib/transport/directory-transport";
+import { Retrode2Driver } from "@/lib/drivers/retrode2/retrode2-driver";
 import type {
   DeviceDriver,
   DeviceIdentity,
@@ -126,5 +128,13 @@ export const CONNECTION_ENTRIES: Record<string, ConnectionEntry> = {
         ? (t as UsbTransport).connectWithDevice(authorized as USBDevice)
         : (t as UsbTransport).connect(),
     createDriver: (t) => new SMS4Driver(t as UsbTransport),
+  },
+
+  RETRODE2: {
+    createTransport: () => new DirectoryTransport(),
+    connect: (t) => (t as DirectoryTransport).connect(),
+    createDriver: (t) => new Retrode2Driver(t as DirectoryTransport),
+    postInitLog: (info) =>
+      `Mounted: ${info.deviceName} (firmware ${info.firmwareVersion})`,
   },
 };
