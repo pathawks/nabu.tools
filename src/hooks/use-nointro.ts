@@ -5,6 +5,7 @@ import {
   saveDat,
   loadAllDats,
   buildVerificationDb,
+  combineVerificationDbs,
   matchesSystemName,
   NOINTRO_SYSTEM_NAMES,
 } from "@/lib/core/nointro";
@@ -71,11 +72,27 @@ export function useNoIntro() {
     [dbs],
   );
 
+  // A virtual DB spanning EVERY loaded DAT, for the "match against anything"
+  // flow (the Retrode, whose system guess is unreliable). Null when none loaded.
+  const getMultiDb = useCallback(
+    (): VerificationDB | null => combineVerificationDbs([...dbs.values()]),
+    [dbs],
+  );
+
   const systemNames = [...dbs.keys()];
   const totalEntries = [...dbs.values()].reduce(
     (sum, db) => sum + db.entryCount,
     0,
   );
 
-  return { dbs, systemNames, totalEntries, loading, error, importDat, getDb };
+  return {
+    dbs,
+    systemNames,
+    totalEntries,
+    loading,
+    error,
+    importDat,
+    getDb,
+    getMultiDb,
+  };
 }

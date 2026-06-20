@@ -1,10 +1,17 @@
 import { describe, it, expect } from "vitest";
 import {
   NoIntroVerificationDB,
+  buildVerificationDb,
+  combineVerificationDbs,
   matchesSystemName,
   type NoIntroDat,
   type NoIntroEntry,
 } from "./nointro";
+import type {
+  VerificationDB,
+  VerificationEntry,
+  VerificationHashes,
+} from "@/lib/types";
 
 function entry(name: string, serial: string): NoIntroEntry {
   return {
@@ -114,5 +121,66 @@ describe("matchesSystemName", () => {
   it("does NOT match a continuation without the paren boundary", () => {
     // "Game Boy Color" does not start with "Game Boy ("; rejected.
     expect(matchesSystemName("Game Boy Color", "Game Boy")).toBe(false);
+  });
+});
+
+function fakeDb(systemId: string, byCrc: Record<number, string>): VerificationDB {
+  return {
+    systemId,
+    source: systemId,
+    entryCount: Object.keys(byCrc).length,
+    lookup(h: VerificationHashes): VerificationEntry | null {
+      const name = byCrc[h.crc32];
+      return name ? { name, status: "verified" } : null;
+    },
+  };
+}
+
+const hashes = (crc32: number): VerificationHashes => ({
+  crc32,
+  sha1: "",
+  size: 0,
+});
+
+describe("combineVerificationDbs", () => {
+  it("returns null when there are no DBs to search", () => {
+    expect(combineVerificationDbs([])).toBeNull();
+  });
+
+  it("matches an entry in ANY member DB (first hit wins)", () => {
+    const snes = fakeDb("snes", { 0x1111: "A SNES Game" });
+    const gen = fakeDb("genesis", { 0x2222: "A Genesis Game" });
+    const multi = combineVerificationDbs([snes, gen])!;
+
+    // A dump labeled for one system still matches another system's DAT.
+    expect(multi.lookup(hashes(0x1111))?.name).toBe("A SNES Game");
+    expect(multi.lookup(hashes(0x2222))?.name).toBe("A Genesis Game");
+    // No hit anywhere → null (stays unverified).
+    expect(multi.lookup(hashes(0x9999))).toBeNull();
+    // Aggregate metadata.
+    expect(multi.entryCount).toBe(2);
+  });
+});
+
+describe("VerificationEntry carries the DAT rom filename", () => {
+  it("exposes romName (incl. canonical extension) on a lookup hit", () => {
+    const dat: NoIntroDat = {
+      systemName: "Sega - Mega Drive - Genesis",
+      version: "1",
+      entries: [
+        {
+          gameName: "Some Game (USA)",
+          romName: "Some Game (USA).md",
+          size: 4,
+          crc32: "abcd1234",
+          sha1: "",
+        },
+      ],
+    };
+    const verifyDb = buildVerificationDb(dat, "genesis");
+    const entry = verifyDb.lookup({ crc32: 0xabcd1234, sha1: "", size: 4 });
+    expect(entry?.name).toBe("Some Game (USA)");
+    // The DAT's own extension (.md) is preserved for canonical naming.
+    expect(entry?.romName).toBe("Some Game (USA).md");
   });
 });
