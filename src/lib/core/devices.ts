@@ -120,4 +120,24 @@ export const DEVICES: Record<string, DeviceDef> = {
       "Discontinued Neoflash NDS slot-1 cartridge adapter. Backs up DS " +
       "cartridge save data via the cart's SPI passthrough.",
   },
+  RETRODE2: {
+    id: "RETRODE2",
+    name: "Retrode 2",
+    vendorId: null,
+    productId: null,
+    transport: "directory",
+    systems: [
+      { id: "snes", name: "Super Nintendo" },
+      { id: "genesis", name: "Genesis / Mega Drive" },
+      { id: "n64", name: "Nintendo 64" },
+      { id: "gb", name: "Game Boy / Color" },
+      { id: "gba", name: "Game Boy Advance" },
+      { id: "sms", name: "Master System / Game Gear" },
+    ],
+    homepage: "https://www.retrode.com/",
+    description:
+      "Matthias Hullin's Retrode 2 cartridge reader. It appears as a USB " +
+      "drive; nabu reads the ROM and save it writes there, validates them, " +
+      "and trims over-dumps. Pick the mounted Retrode folder to begin.",
+  },
 };

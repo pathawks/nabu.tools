@@ -1,6 +1,12 @@
 // Single import point for consumers: import type { ... } from "@/lib/types"
 
-export type TransportType = "webusb" | "webhid" | "serial" | "nfc" | "http";
+export type TransportType =
+  | "webusb"
+  | "webhid"
+  | "serial"
+  | "nfc"
+  | "http"
+  | "directory";
 
 export interface TransportEvents {
   onDisconnect?: () => void;
@@ -237,6 +243,21 @@ export interface SystemHandler {
      */
     content?: Uint8Array,
   ): VerificationResult | Promise<VerificationResult>;
+  /**
+   * Optional: the game's title parsed from the ROM's INTERNAL header — e.g.
+   * SNES title at $7FC0, N64 image name at 0x20, Game Boy title at 0x134,
+   * GBA title at 0xA0, Genesis domestic/overseas name field. Returns a value
+   * already trimmed and reduced to printable characters, safe to use directly
+   * as a filename stem (the file-save layer still strips reserved characters).
+   * Returns undefined when the system carries no title in its header
+   * (e.g. SMS / Game Gear) or when the bytes don't parse to a usable title.
+   *
+   * This is the authoritative, DEVICE-INDEPENDENT title source for naming an
+   * unverified dump: it is derived purely from the dumped bytes and must NOT
+   * be sourced from any driver- or device-supplied filename (e.g. the
+   * Retrode 2 firmware's synthesized volume filename).
+   */
+  headerTitle?(content: Uint8Array): string | undefined;
   /** Optional: extract a human-readable summary of a completed dump's contents. */
   summarizeDump?(rawData: Uint8Array): DumpSummary | null;
   /**
@@ -274,6 +295,15 @@ export interface SystemHandler {
    * event log, not as a blocking error.
    */
   analyzeDump?(content: Uint8Array, config: ReadConfig): string[];
+  /**
+   * Optional: given a (possibly over-dumped) ROM, return a smaller real size
+   * the dump can be trimmed to — a best-effort heuristic (internal checksum /
+   * header). Offered to the user on the completion screen for UNVERIFIED dumps;
+   * null when the bytes don't look over-dumped. Authoritative, No-Intro-confirmed
+   * trimming happens in the dump pipeline ({@link DumpJob}); this is the
+   * unverified fallback the user opts into per dump.
+   */
+  suggestTrim?(content: Uint8Array): { size: number; note: string } | null;
 }
 
 /** A single cell in a {@link DumpSummary} row — text or a small bitmap (e.g. PS1 save icon). */
@@ -403,6 +433,14 @@ export interface VerificationDB {
 
 export interface VerificationEntry {
   name: string;
+  /**
+   * The DAT's canonical ROM filename including its extension, e.g.
+   * "Some Game (USA, Europe).md". Lets a verified dump be named with
+   * No-Intro's own extension — which is authoritative for these exact bytes —
+   * rather than the (possibly mislabeled) detected system's. A cross-system
+   * match (e.g. another system's cart read as Genesis) thus gets the right extension.
+   */
+  romName?: string;
   region?: string;
   languages?: string[];
   status: "verified" | "alt" | "bad" | "unknown";
@@ -427,6 +465,14 @@ export interface VerificationResult {
   entry?: VerificationEntry;
   confidence: "exact" | "size_match" | "none";
   suggestions?: string[];
+  /**
+   * Whether a verification database was actually consulted for this dump.
+   * `false` means no DAT is loaded for this system, so the result is "not
+   * checked" rather than a genuine mismatch — the UI shows a neutral verdict
+   * instead of the unverified warning. Absent/true means a DB was present
+   * (a match, or a real no-match). Stamped centrally in the dump pipeline.
+   */
+  databaseLoaded?: boolean;
 }
 
 // ─── DumpJob ────────────────────────────────────────────────────────────────
@@ -462,4 +508,17 @@ export interface DumpResult {
   verification: VerificationResult;
   cartInfo?: CartridgeInfo;
   durationMs: number;
+  /**
+   * Present when the dump is an unverified over-dump and the system suggested a
+   * smaller real size. Carries the pre-computed trimmed variant so the
+   * completion screen can offer it as an instant toggle — the user decides; it
+   * is never applied silently.
+   */
+  trimSuggestion?: {
+    size: number;
+    note: string;
+    rom: OutputFile;
+    hashes: VerificationHashes;
+    verification: VerificationResult;
+  };
 }
