@@ -8,6 +8,7 @@ import type {
   ConfigValues,
   VerificationDB,
 } from "@/lib/types";
+import { correctOverdump } from "@/lib/core/overdump";
 
 export class DumpJobImpl {
   state: DumpJobState = "idle";
@@ -96,29 +97,44 @@ export class DumpJobImpl {
 
       signal?.throwIfAborted();
 
-      // Hash, verify, then build output (verify may trim the ROM)
+      // Hash + verify, with device-agnostic No-Intro over-dump correction: if
+      // the full dump doesn't match a loaded DAT but a smaller geometric prefix
+      // does, adopt the trimmed size. A no-op when no DAT is loaded or the full
+      // dump already matches, so it's safe for every device.
       this.setState("hashing");
-      const hashes = await this.system.computeHashes(rawData);
+      const corrected = await correctOverdump(
+        rawData,
+        this.system,
+        this.verificationDb,
+      );
+      const content = corrected.content;
+      const hashes = corrected.hashes;
       this.log(`CRC32: ${hashes.crc32.toString(16).toUpperCase().padStart(8, "0")}  SHA-1: ${hashes.sha1}`);
+      if (corrected.trimmedFrom != null) {
+        this.log(
+          `Over-dump corrected to a No-Intro match: ${corrected.trimmedFrom} → ${content.length} bytes`,
+        );
+      }
 
       this.setState("verifying");
-      const verification = await this.system.verify(
-        hashes,
-        this.verificationDb,
-        rawData,
-      );
+      // Stamp whether a DB was actually consulted, so the UI can tell "no DAT
+      // loaded for this system" (neutral) apart from a genuine no-match
+      // (unverified). Device-agnostic: every system's verify() ran against the
+      // same this.verificationDb, so it's the single source of truth.
+      const databaseLoaded = this.verificationDb != null;
+      const verification = { ...corrected.verification, databaseLoaded };
       if (verification.matched && verification.entry) {
         this.log(`Verified: ${verification.entry.name}`);
       }
 
-      // Device- and mapper-agnostic heuristics over the raw bytes (e.g.
+      // Device- and mapper-agnostic heuristics over the (corrected) bytes (e.g.
       // PRG banks identical to bank 0). Informational only — surface them
       // in the event log; never fail the dump.
-      const notes = this.system.analyzeDump?.(rawData, readConfig) ?? [];
+      const notes = this.system.analyzeDump?.(content, readConfig) ?? [];
       for (const note of notes) this.log(note, "warn");
 
       const outputFile = this.system.buildOutputFile(
-        rawData,
+        content,
         readConfig,
         verification,
       );
@@ -128,11 +144,40 @@ export class DumpJobImpl {
       for (const warning of outputFile.warnings ?? [])
         this.log(warning, "warn");
 
+      // Unverified over-dump? Offer a heuristic trim on the completion screen —
+      // never applied silently. Pre-compute the trimmed variant so the UI
+      // toggle is instant. (Authoritative No-Intro trimming already ran above.)
+      let trimSuggestion: DumpResult["trimSuggestion"];
+      if (!verification.matched) {
+        const suggestion = this.system.suggestTrim?.(content);
+        if (suggestion && suggestion.size < content.length) {
+          const trimmed = content.subarray(0, suggestion.size);
+          const tHashes = await this.system.computeHashes(trimmed);
+          const tVerification = {
+            ...(await this.system.verify(tHashes, this.verificationDb, trimmed)),
+            databaseLoaded,
+          };
+          trimSuggestion = {
+            size: suggestion.size,
+            note: suggestion.note,
+            rom: this.system.buildOutputFile(trimmed, readConfig, tVerification),
+            hashes: tHashes,
+            verification: tVerification,
+          };
+          this.log(
+            `Possible over-dump: ${content.length} → ${suggestion.size} bytes ` +
+              `(${suggestion.note}) — choose whether to trim on the completion screen.`,
+            "warn",
+          );
+        }
+      }
+
       const result: DumpResult = {
         rom: outputFile,
         save: saveFile,
         hashes,
         verification,
+        trimSuggestion,
         durationMs: Date.now() - startTime,
       };
 

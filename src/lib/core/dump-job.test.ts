@@ -3,6 +3,7 @@ import { DumpJobImpl } from "./dump-job";
 import type {
   DeviceDriver,
   SystemHandler,
+  VerificationDB,
   VerificationHashes,
 } from "@/lib/types";
 
@@ -77,5 +78,28 @@ describe("DumpJob uniform-fill save warning", () => {
     const save = Uint8Array.from({ length: 8192 }, (_, i) => (i * 7) & 0xff);
     const warnings = await runJob(save);
     expect(warnings).toEqual([]);
+  });
+});
+
+describe("DumpJob verification.databaseLoaded", () => {
+  const db: VerificationDB = {
+    systemId: "nes",
+    source: "test",
+    entryCount: 0,
+    lookup: () => null, // present, but never matches
+  };
+
+  it("is false when no verification database was passed", async () => {
+    const job = new DumpJobImpl(makeDriver(new Uint8Array(0)), system, null);
+    const result = await job.run({});
+    expect(result.verification.matched).toBe(false);
+    expect(result.verification.databaseLoaded).toBe(false);
+  });
+
+  it("is true when a database was consulted (even on a no-match)", async () => {
+    const job = new DumpJobImpl(makeDriver(new Uint8Array(0)), system, db);
+    const result = await job.run({});
+    expect(result.verification.matched).toBe(false);
+    expect(result.verification.databaseLoaded).toBe(true);
   });
 });
