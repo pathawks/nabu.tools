@@ -18,6 +18,7 @@ const TRANSPORT_LABEL: Record<DeviceDef["transport"], string> = {
   webusb: "WebUSB",
   nfc: "Web NFC",
   http: "HTTP",
+  directory: "Folder (mass storage)",
 };
 
 const RULES_FILE_URL =

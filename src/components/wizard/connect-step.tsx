@@ -35,6 +35,7 @@ export function ConnectStep({
     serial: !!navigator.serial,
     webhid: !!navigator.hid,
     webusb: !!navigator.usb,
+    directory: "showDirectoryPicker" in window,
   };
 
   // Sort detected devices to the top
