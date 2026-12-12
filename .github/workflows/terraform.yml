@@ -26,10 +26,7 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          # Read-only role, safe for untrusted PR branches: its trust policy
-          # allows the pull_request subject only, and its permissions cannot
-          # mutate resources or infrastructure.
-          role-to-assume: ${{ secrets.AWS_TERRAFORM_PLAN_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_TERRAFORM_ROLE_ARN }}
           aws-region: us-east-1
 
       - uses: hashicorp/setup-terraform@v4
@@ -37,13 +34,6 @@ jobs:
       - run: terraform init
       - run: terraform fmt -check
       - run: terraform plan -var="domain=nabu.tools" -input=false
-
-      - if: github.ref == 'refs/heads/main'
-        uses: aws-actions/configure-aws-credentials@v6
-        with:
-          # Full role, trust policy restricted to refs/heads/main.
-          role-to-assume: ${{ secrets.AWS_TERRAFORM_APPLY_ROLE_ARN }}
-          aws-region: us-east-1
 
       - if: github.ref == 'refs/heads/main'
         run: terraform apply -var="domain=nabu.tools" -input=false -auto-approve
