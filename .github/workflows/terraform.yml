@@ -18,6 +18,10 @@ permissions:
 jobs:
   terraform:
     runs-on: ubuntu-latest
+    # Same-repo PRs only: fork PRs can never assume the plan role (its trust
+    # policy accepts the pull_request subject only) and secrets are not
+    # shared with forks, so there is nothing useful for this job to do.
+    if: github.event.pull_request.head.repo.fork != true
     defaults:
       run:
         working-directory: terraform
@@ -26,7 +30,11 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ secrets.AWS_TERRAFORM_ROLE_ARN }}
+          # Read-only role, safe for untrusted PR branches: its trust policy
+          # allows the pull_request subject only, and its permissions cannot
+          # mutate resources or infrastructure. Pushes to main use the apply
+          # role, whose trust policy accepts refs/heads/main only.
+          role-to-assume: ${{ github.ref == 'refs/heads/main' && secrets.AWS_TERRAFORM_APPLY_ROLE_ARN || secrets.AWS_TERRAFORM_PLAN_ROLE_ARN }}
           aws-region: us-east-1
 
       - uses: hashicorp/setup-terraform@v4
