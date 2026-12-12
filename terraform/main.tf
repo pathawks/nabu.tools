@@ -289,10 +289,15 @@ resource "aws_iam_role_policy" "github_actions" {
   })
 }
 
-# --- IAM role for Terraform CI ---
+# --- IAM role for Terraform plan checks (pull requests) ---
 
-resource "aws_iam_role" "terraform" {
-  name = "${replace(var.domain, ".", "-")}-terraform"
+# Read-only role for `terraform plan` on pull requests. A PR branch controls
+# the workflow code that runs, so this role must not be able to mutate
+# resources or destroy infrastructure; it may read state (required for plan)
+# and manage only the S3 lockfile objects that `use_lockfile` needs.
+
+resource "aws_iam_role" "terraform_plan" {
+  name = "${replace(var.domain, ".", "-")}-terraform-plan"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -307,19 +312,106 @@ resource "aws_iam_role" "terraform" {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
         }
         StringLike = {
-          "token.actions.githubusercontent.com:sub" = [
-            "repo:${var.github_org}/${var.github_repo}:ref:refs/heads/main",
-            "repo:${var.github_org}/${var.github_repo}:pull_request",
-          ]
+          # Same-repo PRs only. Fork PRs never match this subject, and pushes
+          # to main use the terraform-apply role below.
+          "token.actions.githubusercontent.com:sub" = "repo:${var.github_org}/${var.github_repo}:pull_request"
         }
       }
     }]
   })
 }
 
-resource "aws_iam_role_policy" "terraform" {
-  name = "terraform"
-  role = aws_iam_role.terraform.id
+resource "aws_iam_role_policy" "terraform_plan" {
+  name = "terraform-plan"
+  role = aws_iam_role.terraform_plan.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # State bucket: read state; put/delete only the lockfile objects that
+        # backend "s3" with use_lockfile = true creates (*.lockfiles/ and the
+        # lockinfo object). No access to the site bucket, which needs none.
+        Effect = "Allow"
+        Action = ["s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation"]
+        Resource = [
+          "arn:aws:s3:::nabu-tools-tfstate",
+          "arn:aws:s3:::nabu-tools-tfstate/*",
+        ]
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "s3:PutObject",
+          "s3:DeleteObject",
+        ]
+        Resource = [
+          "arn:aws:s3:::nabu-tools-tfstate/*.lockfiles/*",
+          "arn:aws:s3:::nabu-tools-tfstate/terraform.tfstate.lockinfo",
+        ]
+      },
+      {
+        # Read-only discovery for plan: DNS, certificates, and distribution
+        # inspection. No ChangeResourceRecordSets, Delete*, Update*, or iam:*.
+        Effect = "Allow"
+        Action = [
+          "route53:GetHostedZone",
+          "route53:ListHostedZones",
+          "route53:ListResourceRecordSets",
+          "route53:GetChange",
+          "route53:ListTagsForResource",
+          "acm:DescribeCertificate",
+          "acm:ListTagsForCertificate",
+          "cloudfront:GetDistribution",
+          "cloudfront:GetDistributionConfig",
+          "cloudfront:ListDistributions",
+          "cloudfront:ListTagsForResource",
+          "cloudfront:GetResponseHeadersPolicy",
+          "cloudfront:GetResponseHeadersPolicyConfig",
+          "cloudfront:ListResponseHeadersPolicies",
+          "cloudfront:GetOriginAccessControl",
+          "cloudfront:GetOriginAccessControlConfig",
+          "cloudfront:ListOriginAccessControls",
+          "iam:GetOpenIDConnectProvider",
+          "iam:GetRole",
+          "iam:ListRolePolicies",
+          "iam:GetRolePolicy",
+          "iam:ListAttachedRolePolicies",
+        ]
+        Resource = "*"
+      },
+    ]
+  })
+}
+
+# --- IAM role for Terraform apply (main only) ---
+
+resource "aws_iam_role" "terraform_apply" {
+  name = "${replace(var.domain, ".", "-")}-terraform-apply"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Principal = {
+        Federated = aws_iam_openid_connect_provider.github.arn
+      }
+      Action = "sts:AssumeRoleWithWebIdentity"
+      Condition = {
+        StringEquals = {
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+        }
+        StringLike = {
+          "token.actions.githubusercontent.com:sub" = "repo:${var.github_org}/${var.github_repo}:ref:refs/heads/main"
+        }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "terraform_apply" {
+  name = "terraform-apply"
+  role = aws_iam_role.terraform_apply.id
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -401,6 +493,10 @@ output "github_actions_role_arn" {
   value = aws_iam_role.github_actions.arn
 }
 
-output "terraform_role_arn" {
-  value = aws_iam_role.terraform.arn
+output "terraform_apply_role_arn" {
+  value = aws_iam_role.terraform_apply.arn
+}
+
+output "terraform_plan_role_arn" {
+  value = aws_iam_role.terraform_plan.arn
 }
